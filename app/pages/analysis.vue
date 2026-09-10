@@ -25,6 +25,17 @@
         <option value="week">Woechentliche Schaetzung</option>
         <option value="month">Monatliche Schaetzung</option>
       </select>
+
+      <label v-if="tab === 'hba1c'" class="min-values">
+        <span>Min. Werte</span>
+        <input
+          v-model.number="hba1cMinValues"
+          type="number"
+          min="1"
+          max="100"
+          step="1"
+        >
+      </label>
     </div>
 
     <!-- Tabs -->
@@ -94,6 +105,11 @@ const range = useCookie("analysis-range", {
 
 const hba1cInterval = useCookie("analysis-hba1c-interval", {
   default: () => "month",
+  sameSite: "lax",
+});
+
+const hba1cMinValues = useCookie("analysis-hba1c-min-values", {
+  default: () => 5,
   sameSite: "lax",
 });
 
@@ -306,8 +322,9 @@ async function renderCharts() {
         HBA1C: SCHAETZUNG UEBER ZEIT
   ------------------------------------ */
   if (tab.value === "hba1c" && hba1cRef.value) {
-    const points = hba1cSeries(data, hba1cInterval.value);
-    if (!points.length) return;
+    const minValues = normalizedHba1cMinValues();
+    const points = hba1cSeries(data, hba1cInterval.value, minValues);
+    if (!points.length || !points.some((point) => point.value != null)) return;
 
     hba1cChart = new Chart(hba1cRef.value, {
       type: "line",
@@ -320,8 +337,9 @@ async function renderCharts() {
             borderColor: bandColors.value.high,
             backgroundColor: bandFill("high", 0.08),
             fill: false,
+            spanGaps: false,
             tension: 0.2,
-            pointRadius: 4,
+            pointRadius: (ctx) => points[ctx.dataIndex]?.value == null ? 0 : 4,
             pointBackgroundColor: "#fff",
             pointBorderColor: bandColors.value.high,
           },
@@ -346,6 +364,7 @@ async function renderCharts() {
               },
               label(ctx) {
                 const point = points[ctx.dataIndex];
+                if (point.value == null) return `Keine Schaetzung: ${point.count}/${minValues} Werte`;
                 return `${ctx.parsed.y.toFixed(1)} % aus ${point.count} Werten`;
               },
             },
@@ -356,13 +375,15 @@ async function renderCharts() {
   }
 }
 
-function hba1cSeries(data, interval) {
+function hba1cSeries(data, interval, minValues) {
   const buckets = new Map();
+  const dates = [];
 
   for (const entry of data) {
     if (entry.bloodSugar == null || !entry.date) continue;
     const date = new Date(entry.date);
-    const key = interval === "week" ? isoWeekKey(date) : monthKey(date);
+    const key = periodKey(date, interval);
+    dates.push(date);
 
     if (!buckets.has(key)) {
       buckets.set(key, { key, dates: [], values: [] });
@@ -373,21 +394,69 @@ function hba1cSeries(data, interval) {
     bucket.values.push(Number(entry.bloodSugar));
   }
 
-  return [...buckets.values()]
-    .map((bucket) => {
-      const mean = bucket.values.reduce((sum, value) => sum + value, 0) / bucket.values.length;
-      const first = new Date(Math.min(...bucket.dates));
-      const last = new Date(Math.max(...bucket.dates));
-      return {
-        key: bucket.key,
-        label: interval === "week" ? weekLabel(bucket.key) : monthLabel(last),
-        range: dateRangeLabel(first, last),
-        value: Number(((mean + 46.7) / 28.7).toFixed(1)),
-        count: bucket.values.length,
-        sortTime: first.getTime(),
-      };
-    })
-    .sort((a, b) => a.sortTime - b.sortTime);
+  if (!dates.length) return [];
+
+  const first = bucketStart(new Date(Math.min(...dates)), interval);
+  const last = bucketStart(new Date(Math.max(...dates)), interval);
+  const series = [];
+
+  for (let cursor = first; cursor <= last; cursor = nextBucketStart(cursor, interval)) {
+    const key = periodKey(cursor, interval);
+    const bucket = buckets.get(key) ?? { key, dates: [], values: [] };
+    const periodStart = bucketStart(cursor, interval);
+    const periodEnd = bucketEnd(periodStart, interval);
+    const enoughValues = bucket.values.length >= minValues;
+    const mean = enoughValues
+      ? bucket.values.reduce((sum, value) => sum + value, 0) / bucket.values.length
+      : null;
+
+    series.push({
+      key: bucket.key,
+      label: interval === "week" ? weekLabel(bucket.key) : monthLabel(periodStart),
+      range: dateRangeLabel(periodStart, periodEnd),
+      value: enoughValues ? Number(((mean + 46.7) / 28.7).toFixed(1)) : null,
+      count: bucket.values.length,
+      sortTime: periodStart.getTime(),
+    });
+  }
+
+  return series;
+}
+
+function periodKey(date, interval) {
+  return interval === "week" ? isoWeekKey(date) : monthKey(date);
+}
+
+function bucketStart(date, interval) {
+  if (interval === "month") {
+    return new Date(date.getFullYear(), date.getMonth(), 1);
+  }
+
+  const start = new Date(date);
+  start.setHours(12, 0, 0, 0);
+  const day = start.getDay() || 7;
+  start.setDate(start.getDate() - day + 1);
+  return start;
+}
+
+function nextBucketStart(date, interval) {
+  const next = new Date(date);
+  if (interval === "month") next.setMonth(next.getMonth() + 1);
+  else next.setDate(next.getDate() + 7);
+  return next;
+}
+
+function bucketEnd(start, interval) {
+  const end = nextBucketStart(start, interval);
+  end.setDate(end.getDate() - 1);
+  return end;
+}
+
+function normalizedHba1cMinValues() {
+  const value = Math.round(Number(hba1cMinValues.value));
+  const normalized = Number.isFinite(value) ? Math.max(1, Math.min(value, 100)) : 5;
+  hba1cMinValues.value = normalized;
+  return normalized;
 }
 
 function isoWeekKey(date) {
@@ -479,6 +548,12 @@ watch(hba1cInterval, async () => {
   renderCharts();
 });
 
+watch(hba1cMinValues, async () => {
+  normalizedHba1cMinValues();
+  await nextTick();
+  renderCharts();
+});
+
 onMounted(async () => {
   await loadAll();
   await nextTick();
@@ -539,6 +614,20 @@ onMounted(async () => {
   justify-content: center;
   gap: 10px;
   margin: 12px;
+  flex-wrap: wrap;
+}
+
+.min-values {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.min-values input {
+  width: 58px;
+  box-sizing: border-box;
+  padding: 5px 6px;
 }
 
 .export-btn {
