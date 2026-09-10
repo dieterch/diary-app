@@ -24,6 +24,7 @@
       <select v-if="tab === 'hba1c'" v-model="hba1cInterval">
         <option value="week">Woechentliche Schaetzung</option>
         <option value="month">Monatliche Schaetzung</option>
+        <option value="quarter">3-Monats-Schaetzung</option>
       </select>
 
       <label v-if="tab === 'hba1c'" class="min-values">
@@ -412,7 +413,7 @@ function hba1cSeries(data, interval, minValues) {
 
     series.push({
       key: bucket.key,
-      label: interval === "week" ? weekLabel(bucket.key) : monthLabel(periodStart),
+      label: periodLabel(bucket.key, periodStart, interval),
       range: dateRangeLabel(periodStart, periodEnd),
       value: enoughValues ? Number(((mean + 46.7) / 28.7).toFixed(1)) : null,
       count: bucket.values.length,
@@ -424,12 +425,15 @@ function hba1cSeries(data, interval, minValues) {
 }
 
 function periodKey(date, interval) {
-  return interval === "week" ? isoWeekKey(date) : monthKey(date);
+  if (interval === "week") return isoWeekKey(date);
+  if (interval === "quarter") return quarterKey(date);
+  return monthKey(date);
 }
 
 function bucketStart(date, interval) {
-  if (interval === "month") {
-    return new Date(date.getFullYear(), date.getMonth(), 1);
+  if (interval === "month" || interval === "quarter") {
+    const month = interval === "quarter" ? Math.floor(date.getMonth() / 3) * 3 : date.getMonth();
+    return new Date(date.getFullYear(), month, 1);
   }
 
   const start = new Date(date);
@@ -441,7 +445,8 @@ function bucketStart(date, interval) {
 
 function nextBucketStart(date, interval) {
   const next = new Date(date);
-  if (interval === "month") next.setMonth(next.getMonth() + 1);
+  if (interval === "quarter") next.setMonth(next.getMonth() + 3);
+  else if (interval === "month") next.setMonth(next.getMonth() + 1);
   else next.setDate(next.getDate() + 7);
   return next;
 }
@@ -472,9 +477,25 @@ function monthKey(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
+function quarterKey(date) {
+  const quarter = Math.floor(date.getMonth() / 3) + 1;
+  return `${date.getFullYear()}-Q${quarter}`;
+}
+
+function periodLabel(key, start, interval) {
+  if (interval === "week") return weekLabel(key);
+  if (interval === "quarter") return quarterLabel(key);
+  return monthLabel(start);
+}
+
 function weekLabel(key) {
   const [, year, week] = key.match(/^(\d{4})-W(\d{2})$/) ?? [];
   return `KW ${Number(week)} / ${year}`;
+}
+
+function quarterLabel(key) {
+  const [, year, quarter] = key.match(/^(\d{4})-Q(\d)$/) ?? [];
+  return `Q${quarter} / ${year}`;
 }
 
 function monthLabel(date) {
