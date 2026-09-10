@@ -72,6 +72,13 @@
         <canvas ref="hba1cRef"></canvas>
       </div>
     </div>
+
+    <DayProfileModal
+      v-model="showProfileModal"
+      :title="profileTitle"
+      :range-label="profileRangeLabel"
+      :entries="profileEntries"
+    />
   </div>
 </template>
 
@@ -79,6 +86,7 @@
 import * as XLSX from "xlsx";
 import { ref, computed, onMounted, watch, nextTick } from "vue";
 import { Chart } from "chart.js/auto";
+import DayProfileModal from "~/components/DayProfileModal.vue";
 
 const { data: config } = await useFetch("/api/config");
 const { bandColors, bandFill, thresholds } = useGlucoseBands(config);
@@ -115,6 +123,10 @@ const hba1cMinValues = useCookie("analysis-hba1c-min-values", {
 });
 
 const tab = ref("pie");
+const showProfileModal = ref(false);
+const profileTitle = ref("");
+const profileRangeLabel = ref("");
+const profileEntries = ref([]);
 
 /* -----------------------------
    1) ALLE EINTRÄGE LADEN
@@ -349,6 +361,11 @@ async function renderCharts() {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        onClick(event, elements) {
+          const element = elements[0];
+          if (!element) return;
+          openHba1cProfile(points[element.index]);
+        },
         layout: {
           padding: {
             left: 8,
@@ -426,6 +443,8 @@ function hba1cSeries(data, interval, minValues) {
       range: dateRangeLabel(periodStart, periodEnd),
       value: enoughValues ? Number(((mean + 46.7) / 28.7).toFixed(1)) : null,
       count: bucket.values.length,
+      start: periodStart,
+      end: periodEnd,
       sortTime: periodStart.getTime(),
     });
   }
@@ -515,6 +534,34 @@ function dateRangeLabel(first, last) {
   const start = first.toLocaleDateString("de-DE");
   const end = last.toLocaleDateString("de-DE");
   return start === end ? start : `${start} - ${end}`;
+}
+
+function openHba1cProfile(point) {
+  if (!point?.start || !point?.end || point.value == null) return;
+
+  const startTime = startOfDay(point.start).getTime();
+  const endTime = endOfDay(point.end).getTime();
+
+  profileTitle.value = `HbA1c ${point.label}`;
+  profileRangeLabel.value = point.range;
+  profileEntries.value = filtered.value.filter((entry) => {
+    if (!entry.date) return false;
+    const time = new Date(entry.date).getTime();
+    return time >= startTime && time <= endTime;
+  });
+  showProfileModal.value = true;
+}
+
+function startOfDay(date) {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function endOfDay(date) {
+  const d = new Date(date);
+  d.setHours(23, 59, 59, 999);
+  return d;
 }
 
 function exportExcel() {
