@@ -21,6 +21,7 @@
             <dl>
               <div><dt>Messwerte:</dt><dd class="nowrap">{{ countValue }}</dd></div>
               <div><dt>Ø Blutzucker:</dt><dd class="nowrap">{{ meanValue }} mg/dl</dd></div>
+              <div><dt>HbA1c geschätzt:</dt><dd class="nowrap">{{ hba1cValue }}</dd></div>
               <div><dt>Blutzucker-Abweichung:</dt><dd class="nowrap">±{{ stdValue }} mg/dl</dd></div>
               <div><dt>Höchster Blutzucker:</dt><dd class="nowrap">{{ maxValue }} mg/dl</dd></div>
               <div><dt>Niedrigster Blutzucker:</dt><dd class="nowrap">{{ minValue }} mg/dl</dd></div>
@@ -101,7 +102,7 @@ function toHourDecimal(isoDatetime) {
 function stats(list) {
   const vals = list.map(x => Number(x.bloodSugar)).filter(v => !isNaN(v));
   if (vals.length === 0) {
-    return { count: 0, mean: "-", std: "-", max: "-", min: "-", totalBE: 0 };
+    return { count: 0, mean: "-", hba1c: "-", std: "-", max: "-", min: "-", totalBE: 0 };
   }
   const mean = vals.reduce((s, v) => s + v, 0) / vals.length;
   const variance =
@@ -117,6 +118,7 @@ function stats(list) {
   return {
     count: vals.length,
     mean: mean.toFixed(1),
+    hba1c: `${((mean + 46.7) / 28.7).toFixed(1)} %`,
     std: std.toFixed(1),
     max: max.toFixed(1),
     min: min.toFixed(1),
@@ -127,6 +129,7 @@ function stats(list) {
 const computedStats = computed(() => stats(profileEntries.value));
 const countValue = computed(() => computedStats.value.count);
 const meanValue = computed(() => computedStats.value.mean);
+const hba1cValue = computed(() => computedStats.value.hba1c);
 const stdValue = computed(() => computedStats.value.std);
 const maxValue = computed(() => computedStats.value.max);
 const minValue = computed(() => computedStats.value.min);
