@@ -349,7 +349,16 @@ async function renderCharts() {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        layout: {
+          padding: {
+            left: 8,
+            right: 16,
+          },
+        },
         scales: {
+          x: {
+            offset: true,
+          },
           y: {
             ticks: {
               callback: (value) => `${Number(value).toFixed(1)} %`,
