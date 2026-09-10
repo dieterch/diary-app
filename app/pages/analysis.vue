@@ -20,6 +20,11 @@
       </select>
 
       <button class="export-btn" @click="exportExcel">Excel Export</button>
+
+      <select v-if="tab === 'hba1c'" v-model="hba1cInterval">
+        <option value="week">Woechentliche Schaetzung</option>
+        <option value="month">Monatliche Schaetzung</option>
+      </select>
     </div>
 
     <!-- Tabs -->
@@ -33,6 +38,9 @@
       >
         Blutzuckerprofil
       </button>
+      <button :class="{ active: tab === 'hba1c' }" @click="changeTab('hba1c')">
+        HbA1c
+      </button>
     </div>
 
     <!-- Inhalte -->
@@ -45,6 +53,11 @@
       <!-- SCATTER -->
       <div v-show="tab === 'scatter'" class="chart-container large">
         <canvas ref="scatterRef"></canvas>
+      </div>
+
+      <!-- HBA1C -->
+      <div v-show="tab === 'hba1c'" class="chart-container large">
+        <canvas ref="hba1cRef"></canvas>
       </div>
     </div>
   </div>
@@ -65,15 +78,22 @@ const veryhigh = computed(() => thresholds.value.veryhigh);
 
 let pieChart = null;
 let scatterChart = null;
+let hba1cChart = null;
 
 const pieRef = ref(null);
 const scatterRef = ref(null);
+const hba1cRef = ref(null);
 
 const allEntries = ref([]);
 const filtered = ref([]);
 
 const range = useCookie("analysis-range", {
   default: () => "all",
+  sameSite: "lax",
+});
+
+const hba1cInterval = useCookie("analysis-hba1c-interval", {
+  default: () => "month",
   sameSite: "lax",
 });
 
@@ -131,6 +151,7 @@ async function changeTab(t) {
 function destroyCharts() {
   pieChart?.destroy();
   scatterChart?.destroy();
+  hba1cChart?.destroy();
 }
 
 async function renderCharts() {
@@ -239,7 +260,7 @@ async function renderCharts() {
           {
             label: "Blutzucker",
             data: pts,
-            backgroundColor: "#1e78b2",
+            backgroundColor: bandColors.value.high,
             pointRadius: 3,
           },
         ],
@@ -280,6 +301,121 @@ async function renderCharts() {
       },
     });
   }
+
+  /* ------------------------------------
+        HBA1C: SCHAETZUNG UEBER ZEIT
+  ------------------------------------ */
+  if (tab.value === "hba1c" && hba1cRef.value) {
+    const points = hba1cSeries(data, hba1cInterval.value);
+    if (!points.length) return;
+
+    hba1cChart = new Chart(hba1cRef.value, {
+      type: "line",
+      data: {
+        labels: points.map((point) => point.label),
+        datasets: [
+          {
+            label: "HbA1c geschaetzt",
+            data: points.map((point) => point.value),
+            borderColor: bandColors.value.high,
+            backgroundColor: bandFill("high", 0.08),
+            fill: false,
+            tension: 0.2,
+            pointRadius: 4,
+            pointBackgroundColor: "#fff",
+            pointBorderColor: bandColors.value.high,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: {
+            ticks: {
+              callback: (value) => `${Number(value).toFixed(1)} %`,
+            },
+          },
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title(items) {
+                return points[items[0].dataIndex]?.range ?? "";
+              },
+              label(ctx) {
+                const point = points[ctx.dataIndex];
+                return `${ctx.parsed.y.toFixed(1)} % aus ${point.count} Werten`;
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+}
+
+function hba1cSeries(data, interval) {
+  const buckets = new Map();
+
+  for (const entry of data) {
+    if (entry.bloodSugar == null || !entry.date) continue;
+    const date = new Date(entry.date);
+    const key = interval === "week" ? isoWeekKey(date) : monthKey(date);
+
+    if (!buckets.has(key)) {
+      buckets.set(key, { key, dates: [], values: [] });
+    }
+
+    const bucket = buckets.get(key);
+    bucket.dates.push(date);
+    bucket.values.push(Number(entry.bloodSugar));
+  }
+
+  return [...buckets.values()]
+    .map((bucket) => {
+      const mean = bucket.values.reduce((sum, value) => sum + value, 0) / bucket.values.length;
+      const first = new Date(Math.min(...bucket.dates));
+      const last = new Date(Math.max(...bucket.dates));
+      return {
+        key: bucket.key,
+        label: interval === "week" ? weekLabel(bucket.key) : monthLabel(last),
+        range: dateRangeLabel(first, last),
+        value: Number(((mean + 46.7) / 28.7).toFixed(1)),
+        count: bucket.values.length,
+        sortTime: first.getTime(),
+      };
+    })
+    .sort((a, b) => a.sortTime - b.sortTime);
+}
+
+function isoWeekKey(date) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+
+function monthKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function weekLabel(key) {
+  const [, year, week] = key.match(/^(\d{4})-W(\d{2})$/) ?? [];
+  return `KW ${Number(week)} / ${year}`;
+}
+
+function monthLabel(date) {
+  return date.toLocaleDateString("de-DE", { month: "short", year: "numeric" });
+}
+
+function dateRangeLabel(first, last) {
+  const start = first.toLocaleDateString("de-DE");
+  const end = last.toLocaleDateString("de-DE");
+  return start === end ? start : `${start} - ${end}`;
 }
 
 function exportExcel() {
@@ -334,6 +470,11 @@ function exportExcel() {
 ----------------------------- */
 watch(range, async () => {
   applyFilter();
+  await nextTick();
+  renderCharts();
+});
+
+watch(hba1cInterval, async () => {
   await nextTick();
   renderCharts();
 });
