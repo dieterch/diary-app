@@ -72,8 +72,8 @@
         <canvas ref="hba1cRef"></canvas>
       </div>
 
-      <section v-if="tab === 'hba1c'" class="lab-section">
-        <h2>HbA1c-Laborwerte</h2>
+      <details v-if="tab === 'hba1c'" class="lab-section">
+        <summary>HbA1c-Laborwerte ({{ filteredLabResults.length }})</summary>
         <form class="lab-form" @submit.prevent="saveLabResult">
           <label>
             Datum
@@ -115,7 +115,7 @@
             </tbody>
           </table>
         </div>
-      </section>
+      </details>
     </div>
 
     <DayProfileModal
@@ -893,9 +893,19 @@ onMounted(async () => {
   padding: 0 16px;
 }
 
-.lab-section h2 {
+.lab-section summary {
   font-size: 19px;
   margin: 8px 0 14px;
+  padding: 10px;
+  background: #eef3f7;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.lab-section summary:focus-visible {
+  outline: 2px solid #195b87;
+  outline-offset: 2px;
 }
 
 .lab-form {
