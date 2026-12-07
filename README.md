@@ -73,3 +73,15 @@ bun run preview
 ```
 
 Check out the [deployment documentation](https://nuxt.com/docs/getting-started/deployment) for more information.
+
+## Datenbankmigration für HbA1c-Laborwerte
+
+Bei einer bestehenden `prisma/app.sqlite` ohne Prisma-Migrationshistorie zuerst die vorhandenen Tabellen als Ausgangspunkt markieren und danach die neue Tabelle anlegen:
+
+```bash
+DATABASE_URL='file:./prisma/app.sqlite' npx prisma migrate resolve --applied 20261207150000_baseline
+DATABASE_URL='file:./prisma/app.sqlite' npx prisma migrate deploy
+DATABASE_URL='file:./prisma/app.sqlite' npx prisma generate
+```
+
+Bei einer neuen, leeren Datenbank genügt `migrate deploy` gefolgt von `generate`. Vor der Migration einer bestehenden Installation die SQLite-Datei sichern.

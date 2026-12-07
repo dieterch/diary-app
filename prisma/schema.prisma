@@ -25,6 +25,16 @@ model Entry {
   updatedAt DateTime @updatedAt
 }
 
+model Hba1cResult {
+  id        Int      @id @default(autoincrement())
+  date      String
+  value     Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([date])
+}
+
 model User {
   id       Int      @id @default(autoincrement())
   username String   @unique

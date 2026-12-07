@@ -71,6 +71,51 @@
       <div v-show="tab === 'hba1c'" class="chart-container large">
         <canvas ref="hba1cRef"></canvas>
       </div>
+
+      <section v-if="tab === 'hba1c'" class="lab-section">
+        <h2>HbA1c-Laborwerte</h2>
+        <form class="lab-form" @submit.prevent="saveLabResult">
+          <label>
+            Datum
+            <input v-model="labForm.date" type="date" required>
+          </label>
+          <label>
+            HbA1c (%)
+            <input v-model="labForm.value" type="number" min="0.01" max="100" step="any" required>
+          </label>
+          <button type="submit" :disabled="labBusy">{{ editingLabId == null ? 'Hinzufügen' : 'Änderungen speichern' }}</button>
+          <button v-if="editingLabId != null" type="button" class="secondary" @click="resetLabForm">Abbrechen</button>
+        </form>
+        <p v-if="labError" class="lab-error" role="alert">{{ labError }}</p>
+        <div class="lab-table-wrap">
+          <table class="lab-table">
+            <thead>
+              <tr>
+                <th scope="col">
+                  <button type="button" class="sort-button" @click="toggleLabSort">
+                    Datum {{ labSortDirection === 'desc' ? '↓' : '↑' }}
+                  </button>
+                </th>
+                <th scope="col">HbA1c (%)</th>
+                <th scope="col">Aktionen</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="result in sortedLabResults" :key="result.id">
+                <td>{{ formatLabDate(result.date) }}</td>
+                <td>{{ formatLabValue(result.value) }}</td>
+                <td class="lab-actions">
+                  <button type="button" @click="editLabResult(result)">Bearbeiten</button>
+                  <button type="button" class="delete-button" :disabled="labBusy" @click="deleteLabResult(result)">Löschen</button>
+                </td>
+              </tr>
+              <tr v-if="!sortedLabResults.length">
+                <td colspan="3">Keine Laborwerte im gewählten Zeitraum.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
 
     <DayProfileModal
@@ -106,6 +151,12 @@ const hba1cRef = ref(null);
 
 const allEntries = ref([]);
 const filtered = ref([]);
+const labResults = ref([]);
+const labForm = ref({ date: localDateString(new Date()), value: "" });
+const editingLabId = ref(null);
+const labSortDirection = ref("desc");
+const labBusy = ref(false);
+const labError = ref("");
 
 const range = useCookie("analysis-range", {
   default: () => "all",
@@ -127,6 +178,95 @@ const showProfileModal = ref(false);
 const profileTitle = ref("");
 const profileRangeLabel = ref("");
 const profileEntries = ref([]);
+
+const filteredLabResults = computed(() => {
+  if (range.value === "all") return labResults.value;
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - Number(range.value));
+  const cutoffDate = localDateString(cutoff);
+  return labResults.value.filter((result) => result.date >= cutoffDate);
+});
+
+const sortedLabResults = computed(() => [...filteredLabResults.value].sort((a, b) => {
+  const dateComparison = a.date.localeCompare(b.date);
+  return (dateComparison || a.id - b.id) * (labSortDirection.value === "asc" ? 1 : -1);
+}));
+
+function localDateString(date) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function formatLabDate(date) {
+  const [year, month, day] = date.split("-");
+  return `${day}.${month}.${year}`;
+}
+
+function formatLabValue(value) {
+  return Number(value).toLocaleString("de-DE", { maximumFractionDigits: 10 });
+}
+
+function resetLabForm() {
+  editingLabId.value = null;
+  labForm.value = { date: localDateString(new Date()), value: "" };
+  labError.value = "";
+}
+
+function toggleLabSort() {
+  labSortDirection.value = labSortDirection.value === "desc" ? "asc" : "desc";
+}
+
+function editLabResult(result) {
+  editingLabId.value = result.id;
+  labForm.value = { date: result.date, value: String(result.value) };
+  labError.value = "";
+}
+
+async function loadLabResults() {
+  labResults.value = await $fetch("/api/hba1c");
+}
+
+async function saveLabResult() {
+  const value = Number(labForm.value.value);
+  if (!labForm.value.date || !Number.isFinite(value) || value <= 0 || value > 100) {
+    labError.value = "Bitte Datum und einen HbA1c-Wert zwischen 0 und 100 % eingeben.";
+    return;
+  }
+
+  labBusy.value = true;
+  labError.value = "";
+  try {
+    await $fetch(editingLabId.value == null ? "/api/hba1c" : `/api/hba1c/${editingLabId.value}`, {
+      method: editingLabId.value == null ? "POST" : "PUT",
+      body: { date: labForm.value.date, value },
+    });
+    await loadLabResults();
+    resetLabForm();
+    await nextTick();
+    renderCharts();
+  } catch (error) {
+    labError.value = error?.data?.statusMessage || "Laborwert konnte nicht gespeichert werden.";
+  } finally {
+    labBusy.value = false;
+  }
+}
+
+async function deleteLabResult(result) {
+  if (!confirm(`HbA1c-Laborwert vom ${formatLabDate(result.date)} wirklich löschen?`)) return;
+  labBusy.value = true;
+  labError.value = "";
+  try {
+    await $fetch(`/api/hba1c/${result.id}`, { method: "DELETE" });
+    await loadLabResults();
+    if (editingLabId.value === result.id) resetLabForm();
+    await nextTick();
+    renderCharts();
+  } catch (error) {
+    labError.value = error?.data?.statusMessage || "Laborwert konnte nicht gelöscht werden.";
+  } finally {
+    labBusy.value = false;
+  }
+}
 
 /* -----------------------------
    1) ALLE EINTRÄGE LADEN
@@ -187,7 +327,7 @@ async function renderCharts() {
   destroyCharts();
 
   const data = filtered.value;
-  if (!data.length) return;
+  if (!data.length && tab.value !== "hba1c") return;
 
   /* ------------------------------------
         PIE CHART (ZONEN, PROZENTE)
@@ -337,16 +477,19 @@ async function renderCharts() {
   if (tab.value === "hba1c" && hba1cRef.value) {
     const minValues = normalizedHba1cMinValues();
     const points = hba1cSeries(data, hba1cInterval.value, minValues);
-    if (!points.length || !points.some((point) => point.value != null)) return;
+    const labs = filteredLabResults.value;
+    if (!points.length && !labs.length) return;
 
     hba1cChart = new Chart(hba1cRef.value, {
       type: "line",
       data: {
-        labels: points.map((point) => point.label),
         datasets: [
           {
-            label: "HbA1c geschaetzt",
-            data: points.map((point) => point.value),
+            label: "HbA1c geschätzt",
+            data: points.map((point) => ({
+              x: (point.start.getTime() + point.end.getTime()) / 2,
+              y: point.value,
+            })),
             borderColor: bandColors.value.high,
             backgroundColor: bandFill("high", 0.08),
             fill: false,
@@ -356,6 +499,18 @@ async function renderCharts() {
             pointBackgroundColor: "#fff",
             pointBorderColor: bandColors.value.high,
           },
+          {
+            label: "HbA1c Laborwert",
+            data: labs.map((result) => ({
+              x: new Date(`${result.date}T12:00:00`).getTime(),
+              y: result.value,
+            })),
+            showLine: false,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            pointBackgroundColor: "#d62828",
+            pointBorderColor: "#d62828",
+          },
         ],
       },
       options: {
@@ -363,7 +518,7 @@ async function renderCharts() {
         maintainAspectRatio: false,
         onClick(event, elements) {
           const element = elements[0];
-          if (!element) return;
+          if (!element || element.datasetIndex !== 0) return;
           openHba1cProfile(points[element.index]);
         },
         layout: {
@@ -374,7 +529,15 @@ async function renderCharts() {
         },
         scales: {
           x: {
-            offset: true,
+            type: "linear",
+            ticks: {
+              maxTicksLimit: 7,
+              callback: (value) => new Date(Number(value)).toLocaleDateString("de-DE", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "2-digit",
+              }),
+            },
           },
           y: {
             ticks: {
@@ -383,13 +546,17 @@ async function renderCharts() {
           },
         },
         plugins: {
-          legend: { display: false },
+          legend: { position: "bottom" },
           tooltip: {
             callbacks: {
               title(items) {
-                return points[items[0].dataIndex]?.range ?? "";
+                const item = items[0];
+                return item.datasetIndex === 0
+                  ? points[item.dataIndex]?.range ?? ""
+                  : formatLabDate(labs[item.dataIndex].date);
               },
               label(ctx) {
+                if (ctx.datasetIndex === 1) return `Laborwert: ${formatLabValue(ctx.parsed.y)} %`;
                 const point = points[ctx.dataIndex];
                 if (point.value == null) return `Keine Schaetzung: ${point.count}/${minValues} Werte`;
                 return `${ctx.parsed.y.toFixed(1)} % aus ${point.count} Werten`;
@@ -632,7 +799,11 @@ watch(hba1cMinValues, async () => {
 });
 
 onMounted(async () => {
-  await loadAll();
+  try {
+    await Promise.all([loadAll(), loadLabResults()]);
+  } catch (error) {
+    labError.value = error?.data?.statusMessage || "Daten konnten nicht geladen werden.";
+  }
   await nextTick();
   renderCharts();
 });
@@ -714,5 +885,101 @@ onMounted(async () => {
   background: #4a7cb2;
   color: white;
   font-size: 14px;
+}
+
+.lab-section {
+  max-width: 760px;
+  margin: 8px auto 32px;
+  padding: 0 16px;
+}
+
+.lab-section h2 {
+  font-size: 19px;
+  margin: 8px 0 14px;
+}
+
+.lab-form {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.lab-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.lab-form input {
+  padding: 7px;
+  min-height: 36px;
+  box-sizing: border-box;
+}
+
+.lab-form button,
+.lab-actions button {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: #4a7cb2;
+  color: #fff;
+  cursor: pointer;
+}
+
+.lab-form button:disabled,
+.lab-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.lab-form .secondary {
+  background: #e6ebef;
+  color: #253444;
+}
+
+.lab-error {
+  color: #b42318;
+}
+
+.lab-table-wrap {
+  overflow-x: auto;
+}
+
+.lab-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.lab-table th,
+.lab-table td {
+  padding: 9px;
+  border-bottom: 1px solid #d6dee6;
+  text-align: left;
+}
+
+.lab-table th {
+  background: #eef3f7;
+}
+
+.sort-button {
+  border: 0;
+  background: none;
+  color: #195b87;
+  font: inherit;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.lab-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lab-actions .delete-button {
+  background: #b42318;
 }
 </style>
