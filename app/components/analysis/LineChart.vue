@@ -5,6 +5,7 @@
 </template>
 
 <script setup>
+import { glucoseMeasurements, glucoseStats } from "~/utils/glucose"
 import { onMounted, ref, watch } from 'vue'
 
 const props = defineProps({
@@ -20,17 +21,12 @@ let chart = null
 function prepareData(entries) {
   // group by yyyy-mm-dd -> average bloodSugar
   const byDay = {}
-  for (const e of entries) {
-    if (e.bloodSugar == null) continue
+  for (const { entry: e } of glucoseMeasurements(entries)) {
     const d = e.date.split('T')[0]
-    ;(byDay[d] ??= []).push(Number(e.bloodSugar))
+    ;(byDay[d] ??= []).push(e)
   }
   const labels = Object.keys(byDay).sort((a,b)=> new Date(a)-new Date(b))
-  const data = labels.map(l => {
-    const arr = byDay[l]
-    const sum = arr.reduce((s,x)=>s+x,0)
-    return Math.round((sum/arr.length) * 10) / 10
-  })
+  const data = labels.map(label => glucoseStats(byDay[label]).mean)
   return { labels, data }
 }
 

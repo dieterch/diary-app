@@ -19,12 +19,12 @@
             <h3>Statistik</h3>
             <div v-if="rangeLabel" class="range-label">{{ rangeLabel }}</div>
             <dl>
-              <div><dt>Messwerte:</dt><dd class="nowrap">{{ countValue }}</dd></div>
-              <div><dt>Ø Blutzucker:</dt><dd class="nowrap">{{ meanValue }} mg/dl</dd></div>
-              <div><dt>HbA1c geschätzt:</dt><dd class="nowrap">{{ hba1cValue }}</dd></div>
-              <div><dt>Blutzucker-Abweichung:</dt><dd class="nowrap">±{{ stdValue }} mg/dl</dd></div>
-              <div><dt>Höchster Blutzucker:</dt><dd class="nowrap">{{ maxValue }} mg/dl</dd></div>
-              <div><dt>Niedrigster Blutzucker:</dt><dd class="nowrap">{{ minValue }} mg/dl</dd></div>
+              <div><dt>Messwerte:</dt><dd class="nowrap">{{ stats.count }}</dd></div>
+              <div><dt>Ø Blutzucker:</dt><dd class="nowrap">{{ formatGlucoseStat(stats.mean, "mg/dl") }}</dd></div>
+              <div><dt>HbA1c geschätzt:</dt><dd class="nowrap">{{ formatGlucoseStat(stats.hba1c, "%") }}</dd></div>
+              <div><dt>Blutzucker-Abweichung:</dt><dd class="nowrap">{{ formatGlucoseStat(stats.std, "mg/dl", "±") }}</dd></div>
+              <div><dt>Höchster Blutzucker:</dt><dd class="nowrap">{{ formatGlucoseStat(stats.max, "mg/dl") }}</dd></div>
+              <div><dt>Niedrigster Blutzucker:</dt><dd class="nowrap">{{ formatGlucoseStat(stats.min, "mg/dl") }}</dd></div>
               <div><dt>Gesamt BE:</dt><dd class="nowrap">{{ totalBE }} BE</dd></div>
             </dl>
           </div>
@@ -37,7 +37,9 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick } from "vue";
+import { glucoseMeasurements, glucoseStats, formatGlucoseStat } from "~/utils/glucose"
+import { ref, computed, watch } from "vue";
+import { Chart } from "chart.js/auto";
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -98,42 +100,10 @@ function toHourDecimal(isoDatetime) {
   return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
 }
 
-// stats computation
-function stats(list) {
-  const vals = list.map(x => Number(x.bloodSugar)).filter(v => !isNaN(v));
-  if (vals.length === 0) {
-    return { count: 0, mean: "-", hba1c: "-", std: "-", max: "-", min: "-", totalBE: 0 };
-  }
-  const mean = vals.reduce((s, v) => s + v, 0) / vals.length;
-  const variance =
-    vals.reduce((s, v) => s + (v - mean) * (v - mean), 0) / vals.length;
-  const std = Math.sqrt(variance);
-
-  const max = Math.max(...vals);
-  const min = Math.min(...vals);
-
-  const totalBE =
-    list.reduce((s, e) => s + (Number(e.carbs || 0) / 12 || 0), 0) || 0;
-
-  return {
-    count: vals.length,
-    mean: mean.toFixed(1),
-    hba1c: `${((mean + 46.7) / 28.7).toFixed(1)} %`,
-    std: std.toFixed(1),
-    max: max.toFixed(1),
-    min: min.toFixed(1),
-    totalBE: totalBE.toFixed(1)
-  };
-}
-
-const computedStats = computed(() => stats(profileEntries.value));
-const countValue = computed(() => computedStats.value.count);
-const meanValue = computed(() => computedStats.value.mean);
-const hba1cValue = computed(() => computedStats.value.hba1c);
-const stdValue = computed(() => computedStats.value.std);
-const maxValue = computed(() => computedStats.value.max);
-const minValue = computed(() => computedStats.value.min);
-const totalBE = computed(() => computedStats.value.totalBE);
+const stats = computed(() => glucoseStats(profileEntries.value));
+const totalBE = computed(() => profileEntries.value
+  .reduce((sum, entry) => sum + (Number(entry.carbs) || 0) / 12, 0)
+  .toFixed(1));
 const isMultiDayProfile = computed(() => new Set(profileEntries.value.map(e => e.date.split("T")[0])).size > 1);
 
 const canvas = ref(null);
@@ -148,24 +118,13 @@ function formatHourLabel(val) {
   return `${hh}:${mm}`;
 }
 
-async function renderChart() {
-  await nextTick();
+function renderChart() {
 
-  if (!canvas.value) return;
-
-  const list = profileEntries.value;
-  // destroy previous chart to avoid issues
-  if (chart) {
-    try { chart.destroy(); } catch(e){}
-    chart = null;
-  }
-
-  // Build dataset as points with x = hourDecimal, y = value
-  const dataPoints = list.map(l => {
-    const x = toHourDecimal(l.date); // 0..24
-    const y = l.bloodSugar != null ? Number(l.bloodSugar) : null;
-    return { x, y, raw: l }; // keep original for tooltip if needed
-  }).filter(p => p.y != null);
+  const dataPoints = glucoseMeasurements(profileEntries.value).map(({ entry, value }) => ({
+    x: toHourDecimal(entry.date),
+    y: value,
+    raw: entry,
+  }));
 
   // If there are no numeric values, still clear canvas and return
   if (dataPoints.length === 0) {
@@ -177,9 +136,8 @@ async function renderChart() {
 
   // find max to decide y axis range (200 or 300)
   const maxDataValue = Math.max(...dataPoints.map(d=>d.y));
-  const yMax = Math.max(maxDataValue > 200 ? 300 : 200, thresholds.value.veryhigh);
+  const yMax = Math.max(maxDataValue, maxDataValue > 200 ? 300 : 200, thresholds.value.veryhigh);
 
-  const { default: Chart } = await import("chart.js/auto");
 
   const bgPlugin = {
     id: "targetBg",
@@ -276,46 +234,13 @@ async function renderChart() {
     plugins: [bgPlugin]
   });
 
-  // small resize after render to avoid blank canvas in some envs
-  setTimeout(() => {
-    try { chart.resize(); } catch(e){}
-  }, 20);
 }
 
-// render chart when modal opens or when data/date changes
-watch(show, async v => {
-  if (v) {
-    await nextTick();
-    setTimeout(() => renderChart(), 40);
-  } else {
-    if (chart) {
-      try { chart.destroy(); } catch(e){}
-      chart = null;
-    }
-  }
-});
-
-watch(
-  () => props.entries,
-  () => {
-    if (show.value) renderChart();
-  },
-  { deep: true }
-);
-
-watch(
-  () => props.date,
-  () => {
-    if (show.value) renderChart();
-  }
-);
-
-watch(
-  () => props.title,
-  () => {
-    if (show.value) renderChart();
-  }
-);
+watch([show, profileEntries, title], () => {
+  chart?.destroy();
+  chart = null;
+  if (show.value && canvas.value) renderChart();
+}, { flush: "post", deep: true });
 
 function close() {
   show.value = false;

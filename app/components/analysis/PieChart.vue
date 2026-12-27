@@ -5,6 +5,7 @@
 </template>
 
 <script setup>
+import { glucoseMeasurements } from "~/utils/glucose"
 import { ref, onMounted, watch } from 'vue'
 
 const props = defineProps({ entries: { type: Array, default: () => [] } })
@@ -21,9 +22,8 @@ function categories(entries) {
     [`${limits.high + 1}-${limits.veryhigh}`]: 0,
     [`>${limits.veryhigh}`]: 0
   }
-  for (const e of entries) {
-    if (e.bloodSugar == null) continue
-    const v = Number(e.bloodSugar)
+  for (const { entry: e, value } of glucoseMeasurements(entries)) {
+    const v = value
     if (v < limits.verylow) buckets[`<${limits.verylow}`]++
     else if (v < limits.low) buckets[`${limits.verylow}-${limits.low - 1}`]++
     else if (v <= limits.high) buckets[`${limits.low}-${limits.high}`]++

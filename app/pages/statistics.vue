@@ -29,17 +29,17 @@
         <div class="card-title">Blutzucker-Statistiken</div>
 
         <div class="row"><span>Anzahl Messwerte:</span><b>{{ stats.count }}</b></div>
-        <div class="row"><span>Ø Messwerte pro Tag:</span><b>{{ stats.avgPerDay.toFixed(1) }}</b></div>
-        <div class="row"><span>Ø Blutzucker letzte 2 Wochen:</span><b>{{ stats.avg14 }} mg/dl</b></div>
-        <div class="row"><span>Ø Blutzucker letzte 4 Wochen:</span><b>{{ stats.avg30 }} mg/dl</b></div>
-        <div class="row"><span>Ø Blutzucker letzte 6 Wochen:</span><b>{{ stats.avg45 }} mg/dl</b></div>
-        <div class="row"><span>Ø Blutzucker letzte 8 Wochen:</span><b>{{ stats.avg60 }} mg/dl</b></div>
-        <div class="row"><span>Ø Blutzucker über alle Werte:</span><b>{{ stats.avgAll }} mg/dl</b></div>
+        <div class="row"><span>Ø Messwerte pro Tag:</span><b>{{ stats.avgPerDay?.toFixed(1) ?? "–" }}</b></div>
+        <div class="row"><span>Ø Blutzucker letzte 2 Wochen:</span><b>{{ formatGlucoseStat(stats.avg14, "mg/dl") }}</b></div>
+        <div class="row"><span>Ø Blutzucker letzte 4 Wochen:</span><b>{{ formatGlucoseStat(stats.avg30, "mg/dl") }}</b></div>
+        <div class="row"><span>Ø Blutzucker letzte 6 Wochen:</span><b>{{ formatGlucoseStat(stats.avg45, "mg/dl") }}</b></div>
+        <div class="row"><span>Ø Blutzucker letzte 8 Wochen:</span><b>{{ formatGlucoseStat(stats.avg60, "mg/dl") }}</b></div>
+        <div class="row"><span>Ø Blutzucker über alle Werte:</span><b>{{ formatGlucoseStat(stats.mean, "mg/dl") }}</b></div>
 
-        <div class="row"><span>Höchster Blutzucker:</span><b>{{ stats.max }} mg/dl</b></div>
-        <div class="row"><span>Niedrigster Blutzucker:</span><b>{{ stats.min }} mg/dl</b></div>
-        <div class="row"><span>Blutzucker-Abweichung:</span><b>±{{ stats.std }} mg/dl</b></div>
-        <div class="row"><span>HbA1c:</span><b>{{ stats.hba1c }}</b></div>
+        <div class="row"><span>Höchster Blutzucker:</span><b>{{ formatGlucoseStat(stats.max, "mg/dl") }}</b></div>
+        <div class="row"><span>Niedrigster Blutzucker:</span><b>{{ formatGlucoseStat(stats.min, "mg/dl") }}</b></div>
+        <div class="row"><span>Blutzucker-Abweichung:</span><b>{{ formatGlucoseStat(stats.std, "mg/dl", "±") }}</b></div>
+        <div class="row"><span>HbA1c:</span><b>{{ formatGlucoseStat(stats.hba1c, "%") }}</b></div>
       </div>
 
       <!-- GEWICHT -->
@@ -70,6 +70,7 @@
 </template>
 
 <script setup>
+import { glucoseStats, formatGlucoseStat } from "~/utils/glucose"
 import { ref, onMounted, watch } from "vue"
 
 const range = ref("all")
@@ -119,26 +120,7 @@ function average(arr) {
   return arr.length ? (arr.reduce((a,b)=>a+b,0) / arr.length) : 0
 }
 
-function stddev(arr) {
-  if (!arr.length) return 0
-  const mean = average(arr)
-  const variance = average(arr.map(v => (v-mean)**2))
-  return Math.sqrt(variance).toFixed(1)
-}
-
-const stats = ref({
-  count: 0,
-  avgPerDay: 0,
-  avg14: 0,
-  avg30: 0,
-  avg45: 0,
-  avg60: 0,
-  avgAll: 0,
-  min: 0,
-  max: 0,
-  std: 0,
-  hba1c: "0.0 %"
-})
+const stats = ref({ ...glucoseStats([]), avgPerDay: null })
 
 const weight = ref({ avg: 0, min: 0, max: 0 })
 const pressure = ref({ avgSys: 0, avgDia: 0, map: 0 })
@@ -146,46 +128,24 @@ const pressure = ref({ avgSys: 0, avgDia: 0, map: 0 })
 function calculateStats() {
   const data = filtered.value
 
-  const bz = data.filter(e => e.bloodSugar != null).map(e => e.bloodSugar)
-
-  stats.value.count = bz.length
-
-  if (bz.length === 0) return
-
-  // Zeitraumwerte
+  const glucose = glucoseStats(data)
   const now = new Date()
 
   function avgLast(days) {
     const cutoff = new Date(now)
     cutoff.setDate(now.getDate() - days)
-    const arr = data.filter(e => new Date(e.date) >= cutoff && e.bloodSugar != null)
-                    .map(e => e.bloodSugar)
-    return average(arr).toFixed(1)
+    return glucoseStats(data.filter(e => new Date(e.date) >= cutoff)).mean
   }
 
-  stats.value.avg14 = avgLast(14)
-  stats.value.avg30 = avgLast(30)
-  stats.value.avg45 = avgLast(45)
-  stats.value.avg60 = avgLast(60)
-
-  // Durchschnitt gesamt
-  stats.value.avgAll = average(bz).toFixed(1)
-
-  // Min / Max
-  stats.value.min = Math.min(...bz)
-  stats.value.max = Math.max(...bz)
-
-  // Stddev
-  stats.value.std = stddev(bz)
-
-  // Werte / Tag
-  const first = new Date(data[0].date)
-  const days = (now - first) / 86400000
-  stats.value.avgPerDay = bz.length / days
-
-  // HbA1c aus geschätztem Mittelwert
-  // Formel: HbA1c (%) = (Durchschnitt mg/dl + 46.7) / 28.7
-  stats.value.hba1c = ((Number(stats.value.avgAll) + 46.7) / 28.7).toFixed(1) + " %"
+  const days = (now - new Date(data[0]?.date)) / 86400000
+  stats.value = {
+    ...glucose,
+    avg14: avgLast(14),
+    avg30: avgLast(30),
+    avg45: avgLast(45),
+    avg60: avgLast(60),
+    avgPerDay: glucose.count && days > 0 ? glucose.count / days : null
+  }
 
   // Gewicht
   const weights = data.filter(e => e.weight != null).map(e => e.weight)

@@ -37,6 +37,9 @@
           step="1"
         >
       </label>
+      <button v-if="tab === 'hba1c'" class="export-btn" @click="labDialog.showModal()">
+        HbA1c-Laborwerte ({{ labResults.length }})
+      </button>
     </div>
 
     <!-- Tabs -->
@@ -58,22 +61,28 @@
     <!-- Inhalte -->
     <div class="content">
       <!-- PIE -->
-      <div v-show="tab === 'pie'" class="chart-container medium">
+      <div v-show="tab === 'pie'" class="chart-container">
         <canvas ref="pieRef"></canvas>
       </div>
 
       <!-- SCATTER -->
-      <div v-show="tab === 'scatter'" class="chart-container large">
+      <div v-show="tab === 'scatter'" class="chart-container">
         <canvas ref="scatterRef"></canvas>
       </div>
 
       <!-- HBA1C -->
-      <div v-show="tab === 'hba1c'" class="chart-container large">
+      <div v-show="tab === 'hba1c'" class="chart-container">
         <canvas ref="hba1cRef"></canvas>
       </div>
 
-      <details v-if="tab === 'hba1c'" class="lab-section">
-        <summary>HbA1c-Laborwerte ({{ filteredLabResults.length }})</summary>
+    </div>
+
+    <dialog ref="labDialog" class="lab-dialog" aria-labelledby="lab-title" @close="resetLabForm">
+      <div class="lab-panel">
+        <header>
+          <h2 id="lab-title">HbA1c-Laborwerte ({{ labResults.length }})</h2>
+          <button type="button" class="close" aria-label="Schließen" @click="labDialog.close()">✕</button>
+        </header>
         <form class="lab-form" @submit.prevent="saveLabResult">
           <label>
             Datum
@@ -105,18 +114,19 @@
                 <td>{{ formatLabDate(result.date) }}</td>
                 <td>{{ formatLabValue(result.value) }}</td>
                 <td class="lab-actions">
-                  <button type="button" @click="editLabResult(result)">Bearbeiten</button>
-                  <button type="button" class="delete-button" :disabled="labBusy" @click="deleteLabResult(result)">Löschen</button>
+                  <button type="button" @click="editLabResult(result)" title="Bearbeiten" aria-label="Bearbeiten" :disabled="labBusy">✎</button>
+                  <button type="button" class="delete-button" :disabled="labBusy" @click="deleteLabResult(result)" title="Löschen" aria-label="Löschen">✕</button>
                 </td>
               </tr>
               <tr v-if="!sortedLabResults.length">
-                <td colspan="3">Keine Laborwerte im gewählten Zeitraum.</td>
+                <td colspan="3">Keine Laborwerte gespeichert.</td>
               </tr>
             </tbody>
           </table>
         </div>
-      </details>
-    </div>
+        <button type="button" class="export-btn" @click="labDialog.close()">Schließen</button>
+      </div>
+    </dialog>
 
     <DayProfileModal
       v-model="showProfileModal"
@@ -128,6 +138,7 @@
 </template>
 
 <script setup>
+import { glucoseMeasurements, glucoseStats } from "~/utils/glucose"
 import * as XLSX from "xlsx";
 import { ref, computed, onMounted, watch, nextTick } from "vue";
 import { Chart } from "chart.js/auto";
@@ -151,6 +162,7 @@ const hba1cRef = ref(null);
 
 const allEntries = ref([]);
 const filtered = ref([]);
+const labDialog = ref(null);
 const labResults = ref([]);
 const labForm = ref({ date: localDateString(new Date()), value: "" });
 const editingLabId = ref(null);
@@ -187,7 +199,7 @@ const filteredLabResults = computed(() => {
   return labResults.value.filter((result) => result.date >= cutoffDate);
 });
 
-const sortedLabResults = computed(() => [...filteredLabResults.value].sort((a, b) => {
+const sortedLabResults = computed(() => [...labResults.value].sort((a, b) => {
   const dateComparison = a.date.localeCompare(b.date);
   return (dateComparison || a.id - b.id) * (labSortDirection.value === "asc" ? 1 : -1);
 }));
@@ -333,7 +345,7 @@ async function renderCharts() {
         PIE CHART (ZONEN, PROZENTE)
   ------------------------------------ */
   if (tab.value === "pie" && pieRef.value) {
-    const values = data.map((e) => e.bloodSugar).filter((v) => v != null);
+    const values = glucoseMeasurements(data).map(({ value }) => value);
     const total = values.length || 1;
 
     const counts = [
@@ -388,11 +400,10 @@ async function renderCharts() {
         SCATTER: 24h PROFIL
   ------------------------------------ */
   if (tab.value === "scatter" && scatterRef.value) {
-    const pts = data
-      .filter((e) => e.bloodSugar != null)
-      .map((e) => ({
+    const pts = glucoseMeasurements(data)
+      .map(({ entry: e, value }) => ({
         x: new Date(e.date).getHours() + new Date(e.date).getMinutes() / 60,
-        y: e.bloodSugar,
+        y: value,
         originalDate: e.date,
       }));
 
@@ -443,6 +454,8 @@ async function renderCharts() {
             min: 0,
             max: 24,
             ticks: {
+              align: "inner",
+              maxRotation: 0,
               callback: (h) => `${String(h).padStart(2, "0")}:00`,
             },
           },
@@ -521,16 +534,12 @@ async function renderCharts() {
           if (!element || element.datasetIndex !== 0) return;
           openHba1cProfile(points[element.index]);
         },
-        layout: {
-          padding: {
-            left: 8,
-            right: 16,
-          },
-        },
         scales: {
           x: {
             type: "linear",
             ticks: {
+              align: "inner",
+              maxRotation: 0,
               maxTicksLimit: 7,
               callback: (value) => new Date(Number(value)).toLocaleDateString("de-DE", {
                 day: "2-digit",
@@ -574,18 +583,17 @@ function hba1cSeries(data, interval, minValues) {
   const dates = [];
 
   for (const entry of data) {
-    if (entry.bloodSugar == null || !entry.date) continue;
+    if (!entry.date) continue;
     const date = new Date(entry.date);
+    if (!Number.isFinite(date.getTime())) continue;
     const key = periodKey(date, interval);
     dates.push(date);
 
     if (!buckets.has(key)) {
-      buckets.set(key, { key, dates: [], values: [] });
+      buckets.set(key, []);
     }
 
-    const bucket = buckets.get(key);
-    bucket.dates.push(date);
-    bucket.values.push(Number(entry.bloodSugar));
+    buckets.get(key).push(entry);
   }
 
   if (!dates.length) return [];
@@ -596,20 +604,18 @@ function hba1cSeries(data, interval, minValues) {
 
   for (let cursor = first; cursor <= last; cursor = nextBucketStart(cursor, interval)) {
     const key = periodKey(cursor, interval);
-    const bucket = buckets.get(key) ?? { key, dates: [], values: [] };
+    const entries = buckets.get(key) ?? [];
     const periodStart = bucketStart(cursor, interval);
     const periodEnd = bucketEnd(periodStart, interval);
-    const enoughValues = bucket.values.length >= minValues;
-    const mean = enoughValues
-      ? bucket.values.reduce((sum, value) => sum + value, 0) / bucket.values.length
-      : null;
+    const stats = glucoseStats(entries);
 
     series.push({
-      key: bucket.key,
-      label: periodLabel(bucket.key, periodStart, interval),
+      key,
+      entries,
+      label: periodLabel(key, periodStart, interval),
       range: dateRangeLabel(periodStart, periodEnd),
-      value: enoughValues ? Number(((mean + 46.7) / 28.7).toFixed(1)) : null,
-      count: bucket.values.length,
+      value: stats.count >= minValues ? stats.hba1c : null,
+      count: stats.count,
       start: periodStart,
       end: periodEnd,
       sortTime: periodStart.getTime(),
@@ -706,29 +712,10 @@ function dateRangeLabel(first, last) {
 function openHba1cProfile(point) {
   if (!point?.start || !point?.end || point.value == null) return;
 
-  const startTime = startOfDay(point.start).getTime();
-  const endTime = endOfDay(point.end).getTime();
-
   profileTitle.value = `HbA1c ${point.label}`;
   profileRangeLabel.value = point.range;
-  profileEntries.value = filtered.value.filter((entry) => {
-    if (!entry.date) return false;
-    const time = new Date(entry.date).getTime();
-    return time >= startTime && time <= endTime;
-  });
+  profileEntries.value = point.entries;
   showProfileModal.value = true;
-}
-
-function startOfDay(date) {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-function endOfDay(date) {
-  const d = new Date(date);
-  d.setHours(23, 59, 59, 999);
-  return d;
 }
 
 function exportExcel() {
@@ -811,6 +798,11 @@ onMounted(async () => {
 
 <style scoped>
 .page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  box-sizing: border-box;
   padding-top: 55px;
 }
 
@@ -832,10 +824,11 @@ onMounted(async () => {
 
 .tabs {
   display: flex;
+  flex-shrink: 0;
 }
 .tabs button {
   flex: 1;
-  padding: 12px;
+  padding: 12px 4px;
   border: 0;
   background: #d0dbe5;
 }
@@ -844,20 +837,22 @@ onMounted(async () => {
   color: white;
 }
 
-/* Responsive Charts */
-.chart-container {
-  width: 100%;
-  height: calc(100vh - 250px); /* passt sich automatisch ans Fenster an */
+.content {
+  flex: 1;
+  min-height: 12rem;
   padding: 10px;
+  display: flex;
 }
-.chart-container.medium {
-  height: calc(100vh - 300px);
-}
-.chart-container.large {
-  height: 420px;
+
+.chart-container {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
 }
 
 .filter-bar {
+  flex-shrink: 0;
   display: flex;
   justify-content: center;
   gap: 10px;
@@ -887,25 +882,53 @@ onMounted(async () => {
   font-size: 14px;
 }
 
-.lab-section {
-  max-width: 760px;
-  margin: 8px auto 32px;
-  padding: 0 16px;
+.lab-dialog {
+  width: min(36rem, 94vw);
+  max-width: none;
+  max-height: 92vh;
+  max-height: 92dvh;
+  box-sizing: border-box;
+  border: none;
+  border-radius: 14px;
+  padding: 0;
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.25);
 }
 
-.lab-section summary {
-  font-size: 19px;
-  margin: 8px 0 14px;
-  padding: 10px;
-  background: #eef3f7;
-  border-radius: 6px;
+.lab-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.lab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  box-sizing: border-box;
+  max-height: 92vh;
+  max-height: 92dvh;
+}
+
+.lab-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lab-panel h2 {
+  font-size: 20px;
+  margin: 0;
+}
+
+.close {
+  background: transparent;
+  border: none;
+  font-size: 20px;
   cursor: pointer;
-  font-weight: bold;
 }
 
-.lab-section summary:focus-visible {
-  outline: 2px solid #195b87;
-  outline-offset: 2px;
+.lab-panel > .export-btn {
+  align-self: flex-end;
 }
 
 .lab-form {
@@ -913,7 +936,7 @@ onMounted(async () => {
   align-items: end;
   flex-wrap: wrap;
   gap: 10px;
-  margin-bottom: 16px;
+
 }
 
 .lab-form label {
@@ -926,6 +949,7 @@ onMounted(async () => {
 .lab-form input {
   padding: 7px;
   min-height: 36px;
+  width: 9rem;
   box-sizing: border-box;
 }
 
@@ -951,11 +975,13 @@ onMounted(async () => {
 }
 
 .lab-error {
+  margin: 0;
   color: #b42318;
 }
 
 .lab-table-wrap {
-  overflow-x: auto;
+  overflow: auto;
+  min-height: 0;
 }
 
 .lab-table {
@@ -965,12 +991,14 @@ onMounted(async () => {
 
 .lab-table th,
 .lab-table td {
-  padding: 9px;
+  padding: 6px 4px;
   border-bottom: 1px solid #d6dee6;
   text-align: left;
 }
 
 .lab-table th {
+  position: sticky;
+  top: 0;
   background: #eef3f7;
 }
 
@@ -986,7 +1014,11 @@ onMounted(async () => {
 .lab-actions {
   display: flex;
   gap: 8px;
-  flex-wrap: wrap;
+}
+
+.lab-actions button {
+  min-width: 34px;
+  font-size: 16px;
 }
 
 .lab-actions .delete-button {

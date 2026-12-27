@@ -5,6 +5,7 @@
 </template>
 
 <script setup>
+import { glucoseMeasurements } from "~/utils/glucose"
 import { ref, onMounted, watch } from 'vue'
 
 const props = defineProps({
@@ -20,11 +21,10 @@ let chart = null
 function preparePoints(entries) {
   // convert date -> hour decimals, keep value
   const pts = []
-  for (const e of entries) {
-    if (e.bloodSugar == null) continue
+  for (const { entry: e, value } of glucoseMeasurements(entries)) {
     const d = new Date(e.date)
     const x = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600
-    pts.push({ x, y: Number(e.bloodSugar) })
+    pts.push({ x, y: value })
   }
   return pts
 }

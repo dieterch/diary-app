@@ -150,6 +150,7 @@
 </template>
 
 <script setup>
+import { glucoseStats } from "~/utils/glucose"
 /* Imports */
 import EntryDialog from "~/components/EntryDialog.vue";
 import DayProfileModal from "~/components/DayProfileModal.vue";
@@ -482,10 +483,8 @@ function rangeLabel(first, last) {
 }
 
 function averageBloodSugar(list) {
-  const values = list.map((e) => e.bloodSugar).filter((v) => v != null);
-  if (!values.length) return "-";
-  const avg = values.reduce((sum, value) => sum + Number(value), 0) / values.length;
-  return `${avg.toFixed(0)} mg/dl`;
+  const { mean } = glucoseStats(list);
+  return mean === null ? "–" : `${mean.toFixed(0)} mg/dl`;
 }
 
 function isoWeekKey(date) {
